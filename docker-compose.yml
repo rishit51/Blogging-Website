@@ -1,0 +1,91 @@
+
+
+services:
+  db:
+      image: postgres:16
+      container_name: medium_db
+      restart: always
+      environment:
+        POSTGRES_USER: postgres
+        POSTGRES_PASSWORD: postgres
+        POSTGRES_DB: medium
+
+      volumes:
+        - pg_data:/var/lib/postgresql/data
+
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: medium_backend
+    depends_on:
+      - db
+      - minio
+      - minio_init
+    environment:
+      # SQLite in container
+     
+      # MinIO (S3)
+      DATABASE_URL: postgresql+asyncpg://postgres:postgres@db:5432/medium
+
+      # MinIO (S3)
+      S3_ENDPOINT_URL: http://minio:9000
+      S3_ACCESS_KEY: minioadmin
+      S3_SECRET_KEY: minioadmin
+      S3_BUCKET_NAME: blog-media
+      S3_REGION: us-east-1
+      S3_PUBLIC_BASE_URL: http://localhost:9000
+    ports:
+      - "8000:8000"
+    volumes:
+      - ./backend:/app
+      - ./backend/data:/app/data
+    command: >
+      sh -c "alembic upgrade head &&
+             uvicorn main:app --host 0.0.0.0 --port 8000 --reload"
+
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+    container_name: medium_frontend
+    depends_on:
+      - backend
+    ports:
+      - "5173:5173"
+    volumes:
+      - ./frontend:/app
+      - /app/node_modules
+    command: >
+      sh -c "npm install &&
+             npm run dev -- --host 0.0.0.0 --port 5173"
+
+  minio:
+    image: minio/minio:latest
+    container_name: medium_minio
+    environment:
+      MINIO_ROOT_USER: minioadmin
+      MINIO_ROOT_PASSWORD: minioadmin
+    command: server /data --console-address ":9001"
+    ports:
+      - "9000:9000"
+      - "9001:9001"
+    volumes:
+      - minio_data:/data
+
+  minio_init:
+    image: minio/mc:latest
+    container_name: medium_minio_init
+    depends_on:
+      - minio
+    entrypoint: >
+      /bin/sh -c "
+      until mc alias set local http://minio:9000 minioadmin minioadmin 2>/dev/null; do sleep 2; done &&
+      mc mb -p local/blog-media || true &&
+      mc anonymous set download local/blog-media"
+    restart: "no"
+
+
+volumes:
+  minio_data:
+  pg_data:
